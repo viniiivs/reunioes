@@ -1,0 +1,89 @@
+name: Testes isolados
+
+# Roda numa maquina virtual limpa do GitHub (windows-latest), sem nada do PC de desenvolvimento.
+# Primeira etapa: gera o instalador, instala em silencio, abre o app e guarda print e logs.
+
+on:
+  push:
+    branches: [testes-isolados]
+  workflow_dispatch:
+
+jobs:
+  instalador:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Ferramenta de empacotamento (vpk)
+        shell: pwsh
+        run: dotnet tool install -g vpk
+
+      - name: Gerar o instalador (versao de teste, sem publicar)
+        shell: pwsh
+        run: ./build/publicar.ps1 -Versao 1.0.99
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: instalador
+          path: build/releases/*
+
+  app-instalado:
+    needs: instalador
+    runs-on: windows-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: instalador
+          path: instalador
+
+      - name: Ajuda do instalador (registra as opcoes aceitas)
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem instalador -Filter 'Reunioes-win-Setup.exe' | Select-Object -First 1
+          New-Item -ItemType Directory -Force evidencia | Out-Null
+          & $setup.FullName --help 2>&1 | Out-File evidencia/ajuda-setup.txt -Encoding utf8
+
+      - name: Instalar em silencio
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem instalador -Filter 'Reunioes-win-Setup.exe' | Select-Object -First 1
+          $p = Start-Process $setup.FullName -ArgumentList '--silent' -PassThru -Wait
+          "codigo de saida do instalador: $($p.ExitCode)" | Out-File evidencia/instalacao.txt -Encoding utf8
+          $exe = Join-Path $env:LOCALAPPDATA 'Reunioes\current\Reunioes.exe'
+          "app instalado: $(Test-Path $exe)" | Out-File evidencia/instalacao.txt -Append -Encoding utf8
+
+      - name: Abrir o app e capturar a tela
+        shell: pwsh
+        run: |
+          $exe = Join-Path $env:LOCALAPPDATA 'Reunioes\current\Reunioes.exe'
+          Start-Process $exe
+          Start-Sleep -Seconds 30
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          $g = [System.Drawing.Graphics]::FromImage($bmp)
+          $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+          $bmp.Save((Join-Path (Get-Location) 'evidencia/tela.png'), [System.Drawing.Imaging.ImageFormat]::Png)
+          Get-Process Reunioes -ErrorAction SilentlyContinue | Select-Object Id, ProcessName, Responding | Out-File evidencia/processos.txt -Encoding utf8
+
+      - name: Logs do app e do instalador
+        if: always()
+        shell: pwsh
+        run: |
+          $fontes = @("$env:APPDATA\Reunioes", "$env:LOCALAPPDATA\Reunioes", "$env:LOCALAPPDATA\Reunioes-app", "$env:LOCALAPPDATA\Reunioes-motor")
+          foreach ($f in $fontes) {
+            if (Test-Path $f) {
+              Get-ChildItem $f -Recurse -Include *.log, *.txt, *.json -ErrorAction SilentlyContinue |
+                ForEach-Object { Copy-Item $_.FullName (Join-Path evidencia ($_.Name)) -Force -ErrorAction SilentlyContinue }
+            }
+          }
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: evidencia-app-instalado
+          path: evidencia/
