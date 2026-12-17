@@ -162,6 +162,9 @@ async function simular(cmd, args) {
   if (q.has("erro")) throw new Error("Falha simulada ao falar com o app.");
   switch (cmd) {
     case "listar":
+      // fila pausada: a que transcrevia e a da fila ficam pausadas juntas
+      if (q.has("filapausada")) return exemplo.map((g) => g.estado === "transcrevendo" || g.estado === "fila"
+        ? { ...g, estado: "pausada", etapa: g.estado === "transcrevendo" ? "já tem sua voz" : null, pct: null, naFila: true } : g);
       if (!q.has("muitas")) return exemplo;
       // lista longa para testes de tela (rolagem, material translucido)
       return Array.from({ length: 4 }, (_, k) => exemplo.map((g) => ({

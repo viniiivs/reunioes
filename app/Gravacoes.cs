@@ -23,7 +23,8 @@ public record Gravacao(
     string? Auto,            // app que fez o servico comecar a gravar (null = gravacao manual)
     bool Vozes,              // tem .falantes.json (da para nomear as vozes)
     int? Pct = null,         // transcrevendo: quanto da transcricao inteira ja foi (0-99); null = preparando
-    string? Erro = null);    // falhou: por que o gravador parou (do gravar.log)
+    string? Erro = null,     // falhou: por que o gravador parou (do gravar.log)
+    bool NaFila = false);    // pausada com a fila: Continuar retoma a fila toda
 
 /// <summary>Resumo da IA: estado gerando | fila | pronto | erro.</summary>
 public record Resumo(string Estado, string? Veredito, bool? PrecisaAgir, int? Acoes, string? Erro, int? Feitas = null);
@@ -35,6 +36,7 @@ public sealed partial class Gravacoes
     readonly Func<Config> cfg;
     readonly object trava = new();
     readonly List<string> fila = new();
+    bool filaParada;   // pausou a que transcrevia: a fila inteira espera, nao passa para a proxima
     Process? atual;
     string? atualBase;
     readonly System.Threading.Timer relogio;
@@ -145,9 +147,12 @@ public sealed partial class Gravacoes
 
     public bool GravandoAgora() => Pythons().Any(p => p.Linha.Contains("gravar.py"));
 
+    /// <summary>Transcricoes rodando agora (para os testes).</summary>
+    public static IEnumerable<int> TranscreverPythons() { EsquecerProcessos(); return Pythons().Where(p => p.Linha.Contains("transcrever.py")).Select(p => p.Pid); }
+
     public bool TranscrevendoAgora()
     {
-        lock (trava) if (atualBase != null || fila.Count > 0) return true;
+        lock (trava) if (atualBase != null || fila.Count > 0 && !filaParada) return true;   // fila pausada nao segura atualizacao
         return Pythons().Any(p => p.Linha.Contains("transcrever.py"));
     }
 
@@ -166,8 +171,8 @@ public sealed partial class Gravacoes
         var procs = Pythons();
         var gravando = EmGravacao(procs);
         var externos = procs.Where(p => p.Linha.Contains("transcrever.py")).ToList();
-        string[] filaAgora; string? rodando;
-        lock (trava) { filaAgora = fila.ToArray(); rodando = atualBase; }
+        string[] filaAgora; string? rodando; bool parada;
+        lock (trava) { filaAgora = fila.ToArray(); rodando = atualBase; parada = filaParada; }
 
         var lista = new List<Gravacao>();
         if (!Directory.Exists(Dir)) return lista;
@@ -224,7 +229,8 @@ public sealed partial class Gravacoes
             string estado; string? etapa = null; int? pct = null;
             if (!fechada && gravando.Contains(b)) estado = "gravando";
             else if (rodando == b || externos.Any(p => Cita(p.Linha, b))) { estado = "transcrevendo"; (etapa, pct) = Etapa(b); }
-            else if (filaAgora.Contains(b)) estado = "fila";
+            else if (filaAgora.Contains(b) && !parada) estado = "fila";
+            else if (filaAgora.Contains(b)) { estado = "pausada"; etapa = Pausada(b); }
             else if (falantes != null) estado = "pronta";
             else if (Pausada(b) is { } feito) { estado = "pausada"; etapa = feito; }
             else if (erro != null) estado = "falhou";
@@ -242,7 +248,7 @@ public sealed partial class Gravacoes
             else lock (trava) vistasTranscrevendo.Remove(b);   // pausada ou voltou para a fila
 
             lista.Add(new Gravacao(b, inicio, duracao, bytes, estado, etapa, falantes, apps,
-                falantes != null ? EstadoResumo(b) : null, auto, File.Exists(Caminho(b, "falantes.json")), pct, erro));
+                falantes != null ? EstadoResumo(b) : null, auto, File.Exists(Caminho(b, "falantes.json")), pct, erro, parada && filaAgora.Contains(b)));
         }
         return lista.OrderByDescending(g => g.Inicio, StringComparer.Ordinal).ToList();
     }
@@ -447,23 +453,38 @@ public sealed partial class Gravacoes
         Validar(b);
         lock (trava)
         {
-            if (atualBase == b || fila.Contains(b)) return;
-            fila.Add(b);
+            if (filaParada)
+            {
+                // Continuar com a fila pausada: retoma a fila toda, comecando por esta
+                filaParada = false;
+                fila.Remove(b);
+                fila.Insert(0, b);
+            }
+            else if (atualBase == b || fila.Contains(b)) return;
+            else fila.Add(b);
         }
         Proximo();
         Mudou?.Invoke();
     }
 
-    /// <summary>Pausa a que esta transcrevendo (ou tira da fila). As etapas prontas ficam guardadas:
-    /// transcrever de novo continua de onde parou.</summary>
+    /// <summary>Pausa a que esta transcrevendo e, com ela, a fila toda (ela volta para a frente da fila;
+    /// nada comeca ate Continuar). Numa que so esta na fila, tira da fila. As etapas prontas ficam
+    /// guardadas: transcrever de novo continua de onde parou.</summary>
     public void Cancelar(string b)
     {
+        var externos = Pythons().Where(p => p.Linha.Contains("transcrever.py") && Cita(p.Linha, b)).ToList();
         lock (trava)
         {
             fila.Remove(b);
-            if (atualBase == b) { try { atual?.Kill(true); } catch (Exception) { } }
+            if (atualBase == b || externos.Count > 0)
+            {
+                filaParada = true;
+                fila.Insert(0, b);
+                try { if (atualBase == b) atual?.Kill(true); } catch (Exception) { }
+            }
+            else if (fila.Count == 0) filaParada = false;
         }
-        foreach (var p in Pythons().Where(p => p.Linha.Contains("transcrever.py") && Cita(p.Linha, b)))
+        foreach (var p in externos)
             try { Process.GetProcessById(p.Pid).Kill(true); } catch (Exception) { }
         EsquecerProcessos();
         Mudou?.Invoke();
@@ -476,6 +497,7 @@ public sealed partial class Gravacoes
         lock (trava)
         {
             if (atualBase == b) return;
+            filaParada = false;
             fila.Remove(b);
             fila.Insert(0, b);
             if (atualBase != null)
@@ -511,6 +533,7 @@ public sealed partial class Gravacoes
         var g = Listar().First(x => x.Base == b);
         if (g.Estado is "gravando" or "transcrevendo" or "fila")
             throw new InvalidOperationException("Não dá para excluir enquanto grava ou transcreve.");
+        lock (trava) { fila.Remove(b); if (fila.Count == 0) filaParada = false; }   // pausada com a fila
         foreach (var a in Arquivos(b))
         {
             var fi = new FileInfo(a);
@@ -550,7 +573,7 @@ public sealed partial class Gravacoes
     {
         lock (trava)
         {
-            if (atual != null || fila.Count == 0) return;
+            if (atual != null || fila.Count == 0 || filaParada) return;
             // Transcricao iniciada fora do app: espera ela acabar.
             if (Pythons().Any(p => p.Linha.Contains("transcrever.py"))) return;
             var b = fila[0];

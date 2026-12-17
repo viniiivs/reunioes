@@ -121,6 +121,29 @@ Checar(logMotor.Contains("[pct] 70") && logMotor.Contains("acentuação") && log
 Checar(!g.TranscrevendoAgora(), "depois de terminar, nao esta transcrevendo");
 Checar(avisos > 0, $"avisou a tela durante a transcricao ({avisos}x)");
 
+// pausar a que transcreve pausa a fila toda: nada passa para a proxima ate Continuar
+var trio = new[] { "2026-10-22_10-00", "2026-10-22_11-00", "2026-10-22_12-00" };
+foreach (var b in trio)
+{
+    Directory.CreateDirectory(Path.Combine(raiz, b));
+    foreach (var ext in new[] { "eu.flac", "outros.flac", "sha256" }) File.WriteAllText(Path.Combine(raiz, b, $"{b}.{ext}"), "x");
+}
+Gravacao Uma(string b) => g.Listar().First(x => x.Base == b);
+foreach (var b in trio) g.Transcrever(b);
+for (int i = 0; i < 20 && Uma(trio[0]).Estado != "transcrevendo"; i++) Thread.Sleep(250);
+g.Cancelar(trio[0]);
+Thread.Sleep(2500);   // o processo morre e o app ve o fim dele
+Checar(trio.All(b => Uma(b) is { Estado: "pausada", NaFila: true }), $"pausar a primeira pausa as 3 ({string.Join(",", trio.Select(b => Uma(b).Estado))})");
+Checar(!Gravacoes.TranscreverPythons().Any(), "nenhuma transcricao comecou depois de pausar");
+Checar(!g.TranscrevendoAgora(), "fila pausada nao segura atualizacao");
+g.Cancelar(trio[2]);
+Checar(Uma(trio[2]) is { Estado: not ("pausada" or "fila"), NaFila: false }, "tirar da fila uma pausada com a fila");
+g.Transcrever(trio[1]);
+for (int i = 0; i < 20 && Uma(trio[1]).Estado != "transcrevendo"; i++) Thread.Sleep(250);
+Checar(Uma(trio[1]).Estado == "transcrevendo" && Uma(trio[0]).Estado == "fila", $"Continuar numa retoma a fila, comecando por ela ({Uma(trio[1]).Estado},{Uma(trio[0]).Estado})");
+for (int i = 0; i < 80 && trio[..2].Any(b => Uma(b).Estado != "pronta"); i++) Thread.Sleep(250);
+Checar(trio[..2].All(b => Uma(b).Estado == "pronta") && Uma(trio[2]).Estado is not ("pausada" or "fila" or "transcrevendo"), "as duas da fila terminaram; a tirada ficou de fora");
+
 // ---------------------------------------------------------------- Claude Code
 // PATH relido do registro: inclui o do usuario mesmo que o processo tenha comecado sem ele.
 var pathUsuario = Environment.GetEnvironmentVariable("PATH", EnvironmentVariableTarget.User) ?? "";
