@@ -49,7 +49,7 @@ class Canal:
         """O WASAPI compartilhado so aceita certos numeros de canais (caixa/fone 5.1 ou 7.1, microfone
         em matriz, alguns so o proprio): tenta o do dispositivo, depois 2, 1 e os de surround. Tudo vira mono."""
         n = max(1, info["maxInputChannels"])
-        erro = None
+        erros = []
         for ch in dict.fromkeys((n, 2, 1, 8, 6, 4, 16)):   # Realtek em 5.1/7.1 recusa 2 (-9998); cabos virtuais usam 16
             try:
                 s = p.open(format=pa.paInt16, channels=ch, rate=self.taxa,
@@ -58,8 +58,12 @@ class Canal:
                 self.canais = ch
                 return s
             except OSError as e:
-                erro = e
-        raise erro
+                erros.append((ch, e))
+        # o motivo de verdade é o primeiro que não seja "número de canais" (16 canais sempre dá -9998
+        # e escondia, por exemplo, um aparelho ocupado); a lista inteira vai junto para o log
+        principal = next((e for _, e in erros if e.errno != -9998), erros[0][1])
+        raise OSError(principal.errno, f"{principal.strerror or principal} [canais: "
+                      + ", ".join(f"{ch}={e.errno}" for ch, e in erros) + "]")
 
     def _cb(self, dados, n, _t, _s):
         self.fila.put(dados)

@@ -108,6 +108,14 @@ jobs:
           ./testes/isolado/maquina.ps1 tela-com-audio
           exit $c
 
+      - name: Sonda de audio (o que o PortAudio aceita nesta maquina)
+        if: always()
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $py = Join-Path $env:LOCALAPPDATA 'Reunioes-motor\venv\Scripts\python.exe'
+          if (Test-Path $py) { & $py testes/isolado/sonda_audio.py 2>&1 | Tee-Object "$env:EV/sonda-audio.txt" }
+
       - name: Coletar logs, arquivos gravados e erros do Windows
         if: always()
         shell: pwsh
