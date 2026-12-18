@@ -77,7 +77,10 @@ public sealed class JanelaWeb : Form
         base.OnLoad(e);
         try
         {
-            var env = await CoreWebView2Environment.CreateAsync(null, Path.Combine(Config.DirLocal, "webview"));
+            // REUNIOES_CDP=<porta>: abre a depuração remota para o robô dos testes isolados (nunca ligado no uso normal)
+            var cdp = Environment.GetEnvironmentVariable("REUNIOES_CDP");
+            var opcoes = int.TryParse(cdp, out var porta) ? new CoreWebView2EnvironmentOptions($"--remote-debugging-port={porta}") : null;
+            var env = await CoreWebView2Environment.CreateAsync(null, Path.Combine(Config.DirLocal, "webview"), opcoes);
             await web.EnsureCoreWebView2Async(env);
         }
         catch (WebView2RuntimeNotFoundException)

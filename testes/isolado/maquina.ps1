@@ -23,8 +23,9 @@ function Tela($nome) {
     # janelas abertas (titulo) e processos do app/motor
     Get-Process | Where-Object { $_.MainWindowTitle } | Select-Object ProcessName, Id, MainWindowTitle |
         Format-Table -AutoSize | Out-File (Join-Path $ev "$nome.txt") -Encoding utf8
-    Get-CimInstance Win32_Process -Filter "Name='python.exe' or Name='Reunioes.exe' or Name='uv.exe'" |
-        Select-Object ProcessId, Name, CommandLine | Format-List | Out-File (Join-Path $ev "$nome.txt") -Append -Encoding utf8
+    Get-CimInstance Win32_Process -Filter "Name='python.exe' or Name='Reunioes.exe' or Name='uv.exe' or Name='msedgewebview2.exe'" |
+        Select-Object ProcessId, Name, CommandLine | Format-List | Out-String -Width 600 | Out-File (Join-Path $ev "$nome.txt") -Append -Encoding utf8
+    netstat -ano | Select-String 'LISTENING' | Select-String ':92' | Out-File (Join-Path $ev "$nome.txt") -Append -Encoding utf8
 }
 
 switch -Wildcard ($Acao) {
