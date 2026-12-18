@@ -8,3 +8,6 @@ __pycache__/
 .vs/
 *.user
 build/web/
+
+testes/isolado/node_modules/
+testes/isolado/package*.json

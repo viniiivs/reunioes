@@ -32,55 +32,85 @@ jobs:
           path: build/releases/*
 
   app-instalado:
+    # Do zero, como um usuario novo: instala, passa pelo assistente (motor de verdade, baixado da
+    # internet), grava sem nenhum dispositivo de audio e depois com uma placa de som virtual.
     needs: instalador
     runs-on: windows-latest
+    timeout-minutes: 120
+    env:
+      EV: ${{ github.workspace }}\evidencia
+      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: --remote-debugging-port=9222
     steps:
+      - uses: actions/checkout@v4
+
       - uses: actions/download-artifact@v4
         with:
           name: instalador
           path: instalador
 
-      - name: Ajuda do instalador (registra as opcoes aceitas)
+      - name: Robo (playwright-core, sem navegador proprio)
         shell: pwsh
         run: |
-          $setup = Get-ChildItem instalador -Filter 'Reunioes-win-Setup.exe' | Select-Object -First 1
-          New-Item -ItemType Directory -Force evidencia | Out-Null
-          & $setup.FullName --help 2>&1 | Out-File evidencia/ajuda-setup.txt -Encoding utf8
+          New-Item -ItemType Directory -Force $env:EV | Out-Null
+          npm i --prefix testes/isolado playwright-core@1.49.1 --no-audit --no-fund
+
+      - name: Maquina (Windows, memoria, audio)
+        shell: pwsh
+        run: ./testes/isolado/maquina.ps1 antes
 
       - name: Instalar em silencio
         shell: pwsh
         run: |
           $setup = Get-ChildItem instalador -Filter 'Reunioes-win-Setup.exe' | Select-Object -First 1
+          $t = [Diagnostics.Stopwatch]::StartNew()
           $p = Start-Process $setup.FullName -ArgumentList '--silent' -PassThru -Wait
-          "codigo de saida do instalador: $($p.ExitCode)" | Out-File evidencia/instalacao.txt -Encoding utf8
+          "codigo de saida do instalador: $($p.ExitCode) em $([int]$t.Elapsed.TotalSeconds) s" | Tee-Object "$env:EV/instalacao.txt"
           $exe = Join-Path $env:LOCALAPPDATA 'Reunioes\current\Reunioes.exe'
-          "app instalado: $(Test-Path $exe)" | Out-File evidencia/instalacao.txt -Append -Encoding utf8
+          "app instalado: $(Test-Path $exe)" | Tee-Object "$env:EV/instalacao.txt" -Append
+          if (-not (Test-Path $exe)) { exit 1 }
 
-      - name: Abrir o app e capturar a tela
+      - name: Abrir o app e passar pelo assistente (instala o motor)
+        continue-on-error: true
+        timeout-minutes: 60
         shell: pwsh
         run: |
-          $exe = Join-Path $env:LOCALAPPDATA 'Reunioes\current\Reunioes.exe'
-          Start-Process $exe
-          Start-Sleep -Seconds 30
-          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-          $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
-          $g = [System.Drawing.Graphics]::FromImage($bmp)
-          $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
-          $bmp.Save((Join-Path (Get-Location) 'evidencia/tela.png'), [System.Drawing.Imaging.ImageFormat]::Png)
-          Get-Process Reunioes -ErrorAction SilentlyContinue | Select-Object Id, ProcessName, Responding | Out-File evidencia/processos.txt -Encoding utf8
+          Start-Process (Join-Path $env:LOCALAPPDATA 'Reunioes\current\Reunioes.exe')
+          node testes/isolado/dirigir.mjs $env:EV assistente
+          $c = $LASTEXITCODE
+          ./testes/isolado/maquina.ps1 tela-assistente
+          exit $c
 
-      - name: Logs do app e do instalador
+      - name: Gravar sem nenhum dispositivo de audio (Windows Server vem sem)
+        continue-on-error: true
+        timeout-minutes: 10
+        shell: pwsh
+        run: |
+          node testes/isolado/dirigir.mjs $env:EV gravar sem-audio 15
+          $c = $LASTEXITCODE
+          ./testes/isolado/maquina.ps1 tela-sem-audio
+          exit $c
+
+      - name: Placa de som virtual (Scream) e servico de audio
+        continue-on-error: true
+        uses: LABSN/sound-ci-helpers@v1
+
+      - name: Gravar com a placa de som virtual, tocando um som
+        continue-on-error: true
+        timeout-minutes: 10
+        shell: pwsh
+        run: |
+          ./testes/isolado/maquina.ps1 audio-depois
+          $som = Get-ChildItem C:\Windows\Media -Filter *.wav -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($som) { Start-Process pwsh -ArgumentList '-NoProfile', '-c', "`$p=New-Object Media.SoundPlayer '$($som.FullName)'; `$p.PlayLooping(); Start-Sleep 70" }
+          node testes/isolado/dirigir.mjs $env:EV gravar com-audio 25
+          $c = $LASTEXITCODE
+          ./testes/isolado/maquina.ps1 tela-com-audio
+          exit $c
+
+      - name: Coletar logs, arquivos gravados e erros do Windows
         if: always()
         shell: pwsh
-        run: |
-          $fontes = @("$env:APPDATA\Reunioes", "$env:LOCALAPPDATA\Reunioes", "$env:LOCALAPPDATA\Reunioes-app", "$env:LOCALAPPDATA\Reunioes-motor")
-          foreach ($f in $fontes) {
-            if (Test-Path $f) {
-              Get-ChildItem $f -Recurse -Include *.log, *.txt, *.json -ErrorAction SilentlyContinue |
-                ForEach-Object { Copy-Item $_.FullName (Join-Path evidencia ($_.Name)) -Force -ErrorAction SilentlyContinue }
-            }
-          }
+        run: ./testes/isolado/maquina.ps1 coletar
 
       - uses: actions/upload-artifact@v4
         if: always()
