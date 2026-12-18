@@ -13,6 +13,7 @@ const ouvintes = new Set();
 let gravacao = null;
 const cancelados = new Set();
 const voltarParaFila = new Map();   // base pausada por "Primeiro" -> prioridade com que volta para a fila
+const pausarComFila = new Set();    // base pausada no botão: a fila toda espera por Continuar
 
 export function ligar(f) { ouvintes.add(f); }
 function emitir(m, outrasAbas = true) {
@@ -23,6 +24,7 @@ canal.onmessage = ({ data: m }) => {
   if (m.tipo === "cancelar") {
     cancelados.add(m.base);
     if (m.voltar != null) voltarParaFila.set(m.base, m.voltar);
+    if (m.fila) pausarComFila.add(m.base);
     if (emAndamento === m.base) motor.abortar();
     return;
   }
@@ -122,8 +124,13 @@ let emAndamento = null;
 async function transcrever(base) {
   const g = await precisa(base);
   if (g.estado === "fila" || g.estado === "transcrevendo") return;
+  // Continuar com a fila pausada: retoma a fila toda, começando por esta
+  const pausadas = (await db.gravacoes.todas()).filter((x) => x.naFila && x.base !== base);
+  for (const x of pausadas) { x.estado = "fila"; delete x.naFila; await db.gravacoes.salvar(x); }
   cancelados.delete(base);
-  g.estado = "fila"; g.etapa = null; g.pct = null; g.prioridade = 0;
+  g.prioridade = pausadas.length || g.naFila ? Date.now() + 1 : 0;
+  delete g.naFila;
+  g.estado = "fila"; g.etapa = null; g.pct = null;
   await db.gravacoes.salvar(g);
   mudou();
   rodarFila();
@@ -204,7 +211,9 @@ async function transcreverUma(g) {
       const parte = { "você": "da sua voz", "os outros": "dos outros", "o áudio": "do áudio" };
       atual.etapa = feito.length ? "já tem " + feito.map((x) => (x.pct >= 100 ? inteira[x.rot] : `${x.pct}% ${parte[x.rot]}`)).join(" e ") : null;
       atual.pct = null;
-      atual.estado = voltarParaFila.has(base) ? "fila" : feito.length ? "pausada" : "sem";
+      const comFila = pausarComFila.delete(base);
+      atual.estado = voltarParaFila.has(base) ? "fila" : comFila || feito.length ? "pausada" : "sem";
+      if (comFila) { atual.naFila = true; atual.prioridade = Date.now(); }
       if (voltarParaFila.has(base)) { atual.prioridade = voltarParaFila.get(base); voltarParaFila.delete(base); }
       if (!cancelado() && e.message !== "cancelado") atual.erro = e.message;
       await db.gravacoes.salvar(atual);
@@ -217,12 +226,23 @@ async function transcreverUma(g) {
   }
 }
 
+// Pausar a que está transcrevendo pausa a fila toda (nada passa para a próxima até Continuar).
+// Numa que só está na fila (ou pausada com ela), tira da fila.
 async function cancelar(base) {
-  cancelados.add(base);
-  canal.postMessage({ tipo: "cancelar", base });
-  if (emAndamento === base) motor.abortar();
   const g = await db.gravacoes.uma(base);
-  if (g && g.estado === "fila") { g.estado = g.parcial ? "pausada" : "sem"; await db.gravacoes.salvar(g); }
+  const rodando = g?.estado === "transcrevendo";
+  if (rodando) {
+    for (const x of await db.gravacoes.todas())
+      if (x.estado === "fila") { x.estado = "pausada"; x.naFila = true; await db.gravacoes.salvar(x); }
+    if (emAndamento === base) pausarComFila.add(base);   // se outra aba transcreve, ela marca pelo canal
+  }
+  cancelados.add(base);
+  canal.postMessage({ tipo: "cancelar", base, fila: rodando });
+  if (emAndamento === base) motor.abortar();
+  if (g && !rodando && (g.estado === "fila" || g.naFila)) {
+    g.estado = g.parcial ? "pausada" : "sem"; delete g.naFila;
+    await db.gravacoes.salvar(g);
+  }
   mudou();
 }
 

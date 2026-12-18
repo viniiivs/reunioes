@@ -187,7 +187,7 @@ function acoes(g) {
     ${naWeb
       ? `<button class="btn icone" data-acao="baixar" title="Baixar o áudio e a transcrição" aria-label="Baixar o áudio e a transcrição"><i class="ph ph-download-simple" aria-hidden="true"></i></button>`
       : `<button class="btn icone" data-acao="pasta" title="Mostrar os arquivos na pasta" aria-label="Mostrar os arquivos na pasta"><i class="ph ph-folder-open" aria-hidden="true"></i></button>`}
-    ${g.estado === "fila"
+    ${g.estado === "fila" || g.naFila
       ? `<button class="btn icone" data-acao="cancelar" title="Tirar da fila" aria-label="Tirar da fila"><i class="ph ph-x" aria-hidden="true"></i></button>`
       : `<button class="btn icone perigo-hover" data-acao="excluir" ${ocupada ? "disabled" : ""} title="${ocupada ? "Não dá para excluir agora" : naWeb ? "Excluir" : "Excluir (vai para a Lixeira)"}" aria-label="Excluir gravação"><i class="ph ph-trash" aria-hidden="true"></i></button>`}`;
 }
@@ -212,14 +212,21 @@ async function agir(acao, g, botao) {
       case "transcrever":
         botao.disabled = true;
         await chamar("transcrever", { base: g.base });
-        avisar(dados.some((x) => x.estado === "transcrevendo" && x.base !== g.base)
+        const retoma = dados.filter((x) => x.naFila && x.base !== g.base).length;
+        avisar(retoma ? `Continuando as transcrições, começando por ${titulo(g)}.`
+          : dados.some((x) => x.estado === "transcrevendo" && x.base !== g.base)
           ? `${titulo(g)} entrou na fila. Para passar na frente, clique em Primeiro.`
           : g.estado === "pausada" ? `Continuando a transcrição de ${titulo(g)} de onde parou.` : `Transcrição de ${titulo(g)} começou. Leva mais ou menos o tempo do áudio.`);
         return carregar();
       case "cancelar":
         botao.disabled = true;
         await chamar("cancelar", { base: g.base });
-        if (g.estado === "transcrevendo") avisar(`Transcrição de ${titulo(g)} pausada. O que já ficou pronto está guardado: Continuar retoma dali.`);
+        if (g.estado === "transcrevendo") {
+          const naFila = dados.filter((x) => x.estado === "fila").length;
+          avisar(naFila
+            ? `Transcrições pausadas: ${titulo(g)} e ${naFila === 1 ? "mais 1 na fila" : `mais ${naFila} na fila`}. Continuar retoma de onde parou.`
+            : `Transcrição de ${titulo(g)} pausada. O que já ficou pronto está guardado: Continuar retoma dali.`);
+        }
         return carregar();
       case "priorizar": {
         botao.disabled = true;
