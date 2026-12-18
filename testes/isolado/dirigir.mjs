@@ -38,6 +38,9 @@ async function pagina(b, quer, ms = 120000) {
 }
 
 const vigiadas = new WeakSet();
+const avisos = [];
+let problemas = 0;
+const problema = (...a) => { problemas++; log("PROBLEMA:", ...a); };
 function vigiar(p) {
   if (vigiadas.has(p)) return;
   vigiadas.add(p);
@@ -48,7 +51,7 @@ function vigiar(p) {
   const t = setInterval(async () => {
     try {
       const s = await p.evaluate(() => document.getElementById("aviso")?.textContent || "");
-      if (s && s !== ultimo) log("[AVISO]", JSON.stringify(s));
+      if (s && s !== ultimo) { log("[AVISO]", JSON.stringify(s)); avisos.push(s); }
       ultimo = s;
     } catch { clearInterval(t); }
   }, 250);
@@ -115,18 +118,28 @@ async function gravar(b) {
   await p.waitForSelector("#gravar", { timeout: 60000 });
   await dormir(2000);
   log("lista antes:\n" + (await texto(p, "main")));
+  avisos.length = 0;
   await p.click("#gravar");
   log("clicou Gravar");
   await dormir(4000);
   await print(p, "gravando");
-  log("botão:", JSON.stringify(await texto(p, "#gravar")));
+  const botao = (await texto(p, "#gravar")).trim();
+  log("botão:", JSON.stringify(botao));
+  // conferências do que a pessoa vê: gravou = botão Parar + "Gravando"; não gravou = aviso com o motivo
+  if (botao === "Parar" && !avisos.some((a) => a.startsWith("Gravando"))) problema("gravando, mas o aviso foi", JSON.stringify(avisos));
+  if (botao !== "Parar" && !avisos.some((a) => a.startsWith("Não deu para gravar"))) problema("não gravou e não avisou o motivo", JSON.stringify(avisos));
+  if (avisos.some((a) => /\bnull\b|undefined|NoneType/.test(a))) problema("aviso com null/undefined", JSON.stringify(avisos));
+  if (botao !== "Parar") { log("RESULTADO: não gravou (motivo mostrado)"); return; }
   await dormir(+segs * 1000);
   log("botão antes de parar:", JSON.stringify(await texto(p, "#gravar")));
   await p.click("#gravar");
   log("clicou Parar");
   await dormir(12000);
   await print(p, "depois");
-  log("lista depois:\n" + (await texto(p, "main")));
+  const lista = await texto(p, "main");
+  log("lista depois:\n" + lista);
+  if (/\bnull\b|undefined|NaN/.test(lista)) problema("lista com null/undefined/NaN");
+  log("RESULTADO: gravou");
 }
 
 const b = await conectar();
@@ -135,6 +148,7 @@ try {
   if (modo === "assistente") await assistente(b);
   else if (modo === "gravar") await gravar(b);
   else throw new Error("modo desconhecido: " + modo);
+  if (problemas) throw new Error(problemas + " problema(s) na tela");
   log("FIM OK");
 } catch (e) {
   log("FALHOU:", e.message);

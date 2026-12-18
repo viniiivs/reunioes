@@ -362,9 +362,10 @@ botaoAuto.addEventListener("click", async () => {
 
 botaoGravar.addEventListener("click", async () => {
   botaoGravar.disabled = true;
+  const estava = est?.gravando;   // antes do clique: a espera do gravador abrir atualiza "est" no meio
   try {
     await chamar("gravar");
-    avisar(est?.gravando ? (naWeb ? "Gravação parada. A transcrição já começou." : "Gravação parada.") : naWeb ? "Gravando. Deixe esta aba aberta e clique em Parar quando a reunião acabar." : "Gravando. Clique em Parar quando a reunião acabar.");
+    avisar(estava ?(naWeb ? "Gravação parada. A transcrição já começou." : "Gravação parada.") : naWeb ? "Gravando. Deixe esta aba aberta e clique em Parar quando a reunião acabar." : "Gravando. Clique em Parar quando a reunião acabar.");
   } catch (e) { avisar(e.message); }
   setTimeout(() => { botaoGravar.disabled = false; lerEstado(); carregar(); }, 1500);
 });
