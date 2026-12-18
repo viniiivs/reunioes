@@ -189,6 +189,31 @@ def alternativas(todos, info, apis):
             and (d["name"].startswith(nome[:31]) or nome.startswith(d["name"]))]
 
 
+def microfone_bloqueado():
+    """Privacidade do Windows: "Acesso ao microfone" ou "Permitir que aplicativos da área de trabalho
+    acessem o microfone" desligado (ou política da empresa). Aí o Windows recusa todo microfone, por
+    qualquer API (-9996/-9999), e o som do computador continua abrindo."""
+    try:
+        import winreg
+    except ImportError:
+        return False
+    base = r"SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone"
+    chaves = ((winreg.HKEY_LOCAL_MACHINE, base, "Value"), (winreg.HKEY_CURRENT_USER, base, "Value"),
+              (winreg.HKEY_CURRENT_USER, base + r"\NonPackaged", "Value"))
+    for raiz, caminho, nome in chaves:
+        try:
+            with winreg.OpenKey(raiz, caminho) as k:
+                if str(winreg.QueryValueEx(k, nome)[0]).lower() == "deny":
+                    return True
+        except OSError:
+            pass
+    try:
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Policies\Microsoft\Windows\AppPrivacy") as k:
+            return winreg.QueryValueEx(k, "LetAppsAccessMicrophone")[0] == 2
+    except OSError:
+        return False
+
+
 def dizer(texto):
     """Aviso no log. Falha ao escrever (log cheio, saida fechada) nunca pode derrubar a gravacao."""
     try:
@@ -288,7 +313,11 @@ def main():
             for f in (arq_eu, arq_outros):
                 if os.path.exists(f):
                     os.remove(f)
-            dizer(f"[erro] Não consegui abrir {qual} ({info['name']}): {erro}")   # dizer: sai em UTF-8
+            if arq == arq_eu and microfone_bloqueado():
+                dizer("[erro] O Windows está bloqueando o microfone. Abra Configurações do Windows › Privacidade e segurança › "
+                      "Microfone e ligue \"Acesso ao microfone\" e \"Permitir que aplicativos da área de trabalho acessem o microfone\".")
+            else:
+                dizer(f"[erro] Não consegui abrir {qual} ({info['name']}): {erro}")   # dizer: sai em UTF-8
             raise SystemExit(1)
         if d["index"] != info["index"]:
             dizer(f"[aviso] {info['name']} nao abriu pelo WASAPI ({erro}); usando {d['name']} (api {d['hostApi']})")

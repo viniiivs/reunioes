@@ -108,6 +108,23 @@ jobs:
           ./testes/isolado/maquina.ps1 tela-com-audio
           exit $c
 
+      - name: Liberar o microfone na privacidade do Windows e gravar de novo
+        continue-on-error: true
+        timeout-minutes: 10
+        shell: pwsh
+        run: |
+          $base = 'SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone'
+          $chaves = "HKLM:\$base", "HKCU:\$base", "HKCU:\$base\NonPackaged"
+          foreach ($k in $chaves) { "$k = $((Get-ItemProperty $k -ErrorAction SilentlyContinue).Value)" | Tee-Object "$env:EV/privacidade.txt" -Append }
+          "politica = $((Get-ItemProperty 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\AppPrivacy' -ErrorAction SilentlyContinue).LetAppsAccessMicrophone)" | Tee-Object "$env:EV/privacidade.txt" -Append
+          foreach ($k in $chaves) { New-Item $k -Force -ErrorAction SilentlyContinue | Out-Null; Set-ItemProperty $k -Name Value -Value Allow }
+          "--- depois" | Tee-Object "$env:EV/privacidade.txt" -Append
+          foreach ($k in $chaves) { "$k = $((Get-ItemProperty $k).Value)" | Tee-Object "$env:EV/privacidade.txt" -Append }
+          node testes/isolado/dirigir.mjs $env:EV gravar mic-liberado 20
+          $c = $LASTEXITCODE
+          ./testes/isolado/maquina.ps1 tela-mic-liberado
+          exit $c
+
       - name: Sonda de audio (o que o PortAudio aceita nesta maquina)
         if: always()
         continue-on-error: true
