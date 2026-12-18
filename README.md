@@ -59,6 +59,7 @@ O que só o app de Windows faz: gravar automaticamente quando a reunião começa
 
 ## Novidades
 
+- **1.0.31** (18/12/2026): quando não dá para gravar, o app diz o motivo (sem microfone, sem saída de som, microfone bloqueado na privacidade do Windows, com o caminho para liberar) em vez de mostrar "Gravando"; mais formas de abrir microfones que o Windows recusava; o botão Parar só volta quando a gravação fechou e um clique repetido logo depois não abre outra gravação; gravação esquecida para sozinha depois de 1 hora sem som dos dois lados.
 - **1.0.30** (18/12/2026): pausar a transcrição em andamento pausa a fila toda (antes ia direto para a próxima); "Continuar" em qualquer uma retoma a fila começando por ela; dá para tirar uma pausada da fila.
 - **1.0.29** (23/11/2026): o resumo da reunião volta a funcionar com o Claude.
 - **1.0.28** (10/11/2026): grava com caixa de som ou fone configurado em 5.1/7.1 (antes a gravação morria na hora e ficava "Áudio incompleto"); se o dispositivo escolhido não abrir, usa o padrão do Windows; gravação que não conseguiu começar aparece como "Não gravou", com o motivo.
