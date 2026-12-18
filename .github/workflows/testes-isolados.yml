@@ -81,14 +81,14 @@ jobs:
           ./testes/isolado/maquina.ps1 tela-assistente
           exit $c
 
-      - name: Gravar sem nenhum dispositivo de audio (Windows Server vem sem)
+      - name: Gravar com o que a maquina ja tem (cabo virtual VB-Audio)
         continue-on-error: true
         timeout-minutes: 10
         shell: pwsh
         run: |
-          node testes/isolado/dirigir.mjs $env:EV gravar sem-audio 15
+          node testes/isolado/dirigir.mjs $env:EV gravar cabo-virtual 15
           $c = $LASTEXITCODE
-          ./testes/isolado/maquina.ps1 tela-sem-audio
+          ./testes/isolado/maquina.ps1 tela-cabo-virtual
           exit $c
 
       - name: Placa de som virtual (Scream) e servico de audio

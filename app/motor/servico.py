@@ -194,12 +194,27 @@ def iniciar(app=None):
     if os.path.exists(comum.base_de(nome) + ".eu.flac"):
         nome = dt.datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
     base = comum.base_de(nome, criar=True)   # uma subpasta por gravacao
-    subprocess.Popen([PYTHON, os.path.join(AQUI, "gravar.py"), nome], cwd=AQUI,
-                     creationflags=subprocess.CREATE_NO_WINDOW,
-                     stdout=open(base + ".gravar.log", "w", encoding="utf-8"), stderr=subprocess.STDOUT)
+    log = base + ".gravar.log"
+    proc = subprocess.Popen([PYTHON, os.path.join(AQUI, "gravar.py"), nome], cwd=AQUI,
+                            creationflags=subprocess.CREATE_NO_WINDOW,
+                            stdout=open(log, "w", encoding="utf-8"), stderr=subprocess.STDOUT)
     if app:
         with open(base + ".origem.json", "w", encoding="utf-8") as f:
             json.dump({"auto": True, "app": app, "inicio": dt.datetime.now().isoformat(timespec="seconds")}, f, ensure_ascii=False)
+    # So toca o "gravando" quando o gravador abriu os dispositivos; se ele morrer antes, bipe grave
+    # (a lista do app mostra "Nao gravou" com o motivo)
+    fim = time.time() + 20
+    while time.time() < fim:
+        try:
+            with open(log, encoding="utf-8", errors="replace") as f:
+                if "[grava]" in f.read():
+                    break
+        except OSError:
+            pass
+        if proc.poll() is not None:
+            winsound.Beep(300, 700)
+            return base
+        time.sleep(0.25)
     winsound.Beep(440, 200); winsound.Beep(660, 300)   # subindo = gravando
     return base
 

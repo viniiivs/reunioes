@@ -443,9 +443,24 @@ public sealed partial class Gravacoes
         psi.ArgumentList.Add(nome);
         // O gravador escreve o próprio log. Antes o app lia a saída por pipe: fechar a janela no meio
         // quebrava o pipe e o gravador morria no aviso seguinte (gravação cortada e sem fechar).
-        psi.Environment["REUNIOES_LOG"] = Caminho(nome, "gravar.log");
-        Process.Start(psi);
+        var log = Caminho(nome, "gravar.log");
+        psi.Environment["REUNIOES_LOG"] = log;
+        using var p = Process.Start(psi)!;
         EsquecerProcessos();
+        // Só diz "Gravando" quando o gravador abriu os dois dispositivos ([grava] no log). Se ele morrer
+        // antes (sem microfone, dispositivo recusado), o motivo vira o aviso, e o botão não fica
+        // em "Gravar" com o próximo clique começando outra gravação que também falha.
+        var fim = DateTime.Now.AddSeconds(20);
+        while (DateTime.Now < fim)
+        {
+            if (File.Exists(log) && LerCompartilhado(log).Contains("[grava]")) return;
+            if (p.WaitForExit(250))
+            {
+                EsquecerProcessos();
+                Mudou?.Invoke();
+                throw new InvalidOperationException("Não deu para gravar: " + (ErroGravacao(log) ?? "o gravador fechou sem explicar. Veja o registro na pasta da gravação."));
+            }
+        }
     }
 
     public void Transcrever(string b)

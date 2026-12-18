@@ -50,7 +50,7 @@ class Canal:
         em matriz, alguns so o proprio): tenta o do dispositivo, depois 2, 1 e os de surround. Tudo vira mono."""
         n = max(1, info["maxInputChannels"])
         erro = None
-        for ch in dict.fromkeys((n, 2, 1, 8, 6, 4)):   # Realtek em 5.1/7.1 recusa 2 (-9998)
+        for ch in dict.fromkeys((n, 2, 1, 8, 6, 4, 16)):   # Realtek em 5.1/7.1 recusa 2 (-9998); cabos virtuais usam 16
             try:
                 s = p.open(format=pa.paInt16, channels=ch, rate=self.taxa,
                            input=True, input_device_index=info["index"],
@@ -174,6 +174,17 @@ def achar_ou_padrao(lista, trecho, padrao):
         return padrao
 
 
+def alternativas(todos, info, apis):
+    """O mesmo microfone pelo DirectSound e pelo MME, que convertem canais e taxa sozinhos: o WASAPI
+    compartilhado recusa alguns aparelhos (cabo virtual, driver de fabricante) com -9998. O MME corta
+    o nome em 31 letras. Loopback (som do computador) so existe no WASAPI: sem alternativa."""
+    if not info or info.get("isLoopbackDevice"):
+        return []
+    nome = info["name"]
+    return [d for d in todos if d["hostApi"] in apis and d["maxInputChannels"] > 0
+            and (d["name"].startswith(nome[:31]) or nome.startswith(d["name"]))]
+
+
 def dizer(texto):
     """Aviso no log. Falha ao escrever (log cheio, saida fechada) nunca pode derrubar a gravacao."""
     try:
@@ -210,9 +221,20 @@ def main():
     mics = [d for d in todos if d["hostApi"] == w["index"] and d["maxInputChannels"] > 0
             and not d.get("isLoopbackDevice")]
     loops = list(p.get_loopback_device_info_generator())
-    mic_pad = p.get_device_info_by_index(w["defaultInputDevice"])
-    saida_pad = p.get_device_info_by_index(w["defaultOutputDevice"])
-    loop_pad = next((d for d in loops if d["name"].startswith(saida_pad["name"])), None)
+    apis = set()
+    for tipo in (pa.paDirectSound, pa.paMME):
+        try:
+            apis.add(p.get_host_api_info_by_type(tipo)["index"])
+        except Exception:  # noqa: BLE001
+            pass
+    def padrao(i):   # -1 = o Windows nao tem nenhum (PC sem microfone, saida desativada)
+        try:
+            return p.get_device_info_by_index(i) if i is not None and i >= 0 else None
+        except Exception:  # noqa: BLE001
+            return None
+    mic_pad = padrao(w["defaultInputDevice"]) or (mics[0] if mics else None)
+    saida_pad = padrao(w["defaultOutputDevice"])
+    loop_pad = next((d for d in loops if saida_pad and d["name"].startswith(saida_pad["name"])), loops[0] if loops else None)
 
     if a.listar:
         print("Microfones:")
@@ -221,14 +243,18 @@ def main():
         print("Saidas (loopback):")
         for d in loops:
             print("  ", d["name"].replace(" [Loopback]", ""))
-        print(f"\nPadrao: mic='{mic_pad['name']}'  saida='{saida_pad['name']}'")
+        print(f"\nPadrao: mic='{mic_pad and mic_pad['name']}'  saida='{saida_pad and saida_pad['name']}'")
         return
 
     # Dispositivo da configuracao que sumiu (fone desplugado) cai no padrao do Windows em vez de falhar.
     mic = achar(mics, a.mic, mic_pad) if a.mic else achar_ou_padrao(mics, cfg.get("mic"), mic_pad)
     loop = achar(loops, a.saida, loop_pad) if a.saida else achar_ou_padrao(loops, cfg.get("saida"), loop_pad)
+    if mic is None:
+        dizer("[erro] Nenhum microfone ligado no Windows. Conecte um e confira em Configurações › Áudio.")
+        raise SystemExit(1)
     if loop is None:
-        raise SystemExit("[erro] saida padrao sem loopback. Use --saida.")
+        dizer("[erro] Nenhuma saída de som ligada no Windows (fone ou caixa). Conecte uma e confira em Configurações › Áudio.")
+        raise SystemExit(1)
 
     nome = a.nome or dt.datetime.now().strftime("%Y-%m-%d_%H-%M")
     base = comum.base_de(nome, criar=True)   # uma subpasta por gravacao
@@ -240,12 +266,17 @@ def main():
     canais = []
     for qual, info, pad, arq in (("o microfone", mic, mic_pad, arq_eu), ("a saida de som", loop, loop_pad, arq_outros)):
         erro = None
-        for d in [info] + ([pad] if pad and pad["index"] != info["index"] else []):
+        tentar = [info] + alternativas(todos, info, apis)
+        if pad and pad["index"] != info["index"]:
+            tentar += [pad] + alternativas(todos, pad, apis)
+        for d in dict((x["index"], x) for x in tentar).values():
             try:
                 canais.append(Canal(p, d, arq))
                 break
             except OSError as e:
                 erro = erro or e
+                dizer(f"[diag] {d['name']} (api {d['hostApi']}, {d['maxInputChannels'] or d['maxOutputChannels']} canais, "
+                      f"{int(d['defaultSampleRate'])} Hz): {e}")
         else:
             for c in canais:
                 c.fechar()
@@ -255,8 +286,8 @@ def main():
                     os.remove(f)
             dizer(f"[erro] Não consegui abrir {qual} ({info['name']}): {erro}")   # dizer: sai em UTF-8
             raise SystemExit(1)
-        if d is not info:
-            dizer(f"[aviso] {info['name']} nao abriu ({erro}); usando o padrao do Windows: {d['name']}")
+        if d["index"] != info["index"]:
+            dizer(f"[aviso] {info['name']} nao abriu pelo WASAPI ({erro}); usando {d['name']} (api {d['hostApi']})")
         if arq == arq_eu:
             mic = d
         else:
