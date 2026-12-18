@@ -58,6 +58,8 @@ public static class TesteAudio
         int taxa;
         lock (trava)
         {
+            if (captura == null && Sistema.MicrofoneBloqueado())
+                throw new InvalidOperationException(Sistema.AvisoMicrofoneBloqueado);
             if (captura == null || saida == null) throw new InvalidOperationException("Microfone ou saída de som indisponível.");
             if (testando) return;
             testando = true;

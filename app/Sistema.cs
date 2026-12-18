@@ -131,6 +131,24 @@ public static class Sistema
         catch (Exception) { return false; }
     }
 
+    public const string AvisoMicrofoneBloqueado = "O Windows está bloqueando o microfone. Abra Configurações do Windows › Privacidade e segurança › "
+        + "Microfone e ligue \"Acesso ao microfone\" e \"Permitir que aplicativos da área de trabalho acessem o microfone\".";
+
+    /// <summary>Privacidade do Windows recusando o microfone para apps da área de trabalho (o gravar.py
+    /// confere o mesmo): aí todo microfone falha e só o som do computador abre.</summary>
+    public static bool MicrofoneBloqueado()
+    {
+        const string b = @"SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone";
+        static string? Ler(Microsoft.Win32.RegistryKey raiz, string caminho, string nome)
+        {
+            try { using var k = raiz.OpenSubKey(caminho); return k?.GetValue(nome)?.ToString(); } catch (Exception) { return null; }
+        }
+        var lm = Microsoft.Win32.Registry.LocalMachine; var cu = Microsoft.Win32.Registry.CurrentUser;
+        return new[] { Ler(lm, b, "Value"), Ler(cu, b, "Value"), Ler(cu, b + @"\NonPackaged", "Value") }
+                   .Any(v => string.Equals(v, "Deny", StringComparison.OrdinalIgnoreCase))
+            || Ler(lm, @"SOFTWARE\Policies\Microsoft\Windows\AppPrivacy", "LetAppsAccessMicrophone") == "2";
+    }
+
     public record Dispositivo(string Nome, bool Padrao);
 
     public static object Dispositivos()
