@@ -425,16 +425,36 @@ public sealed partial class Gravacoes
         return psi;
     }
 
-    /// <summary>Grava agora (botao do app). Para parar, cria .parar nas gravacoes abertas.</summary>
+    DateTime paradaEm = DateTime.MinValue;
+
+    /// <summary>Grava agora (botao do app). Para parar, cria .parar nas gravacoes abertas e so volta
+    /// quando o gravador fechou: antes o botao seguia em "Parar" enquanto ele fechava os arquivos, e o
+    /// clique seguinte abria uma gravacao manual que ninguem parava (18/12/2026: 24 h gravando).</summary>
     public void GravarOuParar()
     {
-        if (GravandoAgora())
+        var procs = Pythons();
+        if (procs.Any(p => p.Linha.Contains("gravar.py")))
         {
-            foreach (var b in EmGravacao(Pythons()))
+            foreach (var b in EmGravacao(procs))
                 File.WriteAllText(Caminho(b, "parar"), "");
+            var fimParar = DateTime.Now.AddSeconds(60);
+            foreach (var pr in procs.Where(p => p.Linha.Contains("gravar.py")))
+            {
+                try
+                {
+                    using var proc = Process.GetProcessById(pr.Pid);
+                    proc.WaitForExit((int)Math.Max(0, (fimParar - DateTime.Now).TotalMilliseconds));
+                }
+                catch (ArgumentException) { }   // ja saiu
+                catch (InvalidOperationException) { }
+            }
+            paradaEm = DateTime.Now;
             EsquecerProcessos();
+            Mudou?.Invoke();
             return;
         }
+        // clique repetido logo depois de parar: nao abre outra gravacao
+        if ((DateTime.Now - paradaEm).TotalSeconds < 5) throw new InvalidOperationException("A gravação acabou de parar.");
         Directory.CreateDirectory(Dir);
         var nome = DateTime.Now.ToString("yyyy-MM-dd_HH-mm");
         if (File.Exists(Caminho(nome, "eu.flac"))) nome = DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss");

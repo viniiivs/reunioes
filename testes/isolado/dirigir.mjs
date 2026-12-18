@@ -134,6 +134,21 @@ async function gravar(b) {
   log("botão antes de parar:", JSON.stringify(await texto(p, "#gravar")));
   await p.click("#gravar");
   log("clicou Parar");
+  // Parar só volta quando o gravador fechou: o botão tem de mostrar "Gravar" ao destravar (antes
+  // seguia em "Parar" e o clique seguinte abria uma gravação manual que ninguém parava)
+  await dormir(500);
+  await p.waitForFunction(() => !document.querySelector("#gravar")?.disabled, null, { timeout: 90000 }).catch(() => {});
+  await dormir(1000);
+  const depois = (await texto(p, "#gravar")).trim();
+  log("botão depois de parar:", JSON.stringify(depois));
+  if (depois !== "Gravar") problema("depois de parar o botão ficou", JSON.stringify(depois));
+  // clique repetido logo depois de parar: não pode abrir outra gravação
+  avisos.length = 0;
+  await p.click("#gravar");
+  await dormir(3000);
+  const repetido = (await texto(p, "#gravar")).trim();
+  log("clique repetido:", JSON.stringify(repetido), JSON.stringify(avisos));
+  if (repetido !== "Gravar") { problema("clique logo depois de parar abriu outra gravação"); await p.click("#gravar"); }
   await dormir(12000);
   await print(p, "depois");
   const lista = await texto(p, "main");

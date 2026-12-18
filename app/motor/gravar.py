@@ -15,6 +15,7 @@ Uso:  gravar.py [nome]          (padrao: data-hora)
 A pasta das gravacoes vem da configuracao do app (comum.py).
 """
 import argparse
+import collections
 import datetime as dt
 import hashlib
 import json
@@ -29,6 +30,13 @@ import pyaudiowpatch as pa
 import soundfile as sf
 
 import comum  # noqa: E402
+
+# Gravacao esquecida para sozinha: SILENCIO_MIN minutos em que no maximo SILENCIO_TOLERA janelas de
+# 10 s passaram de SILENCIO_PCT% de pico nos dois lados. Simulado nos 102 logs de 10-12/2026: so
+# parariam as 3 gravacoes esquecidas (9 h, 20 h e 24 h); nenhuma reuniao normal.
+SILENCIO_MIN = 60
+SILENCIO_TOLERA = 6
+SILENCIO_PCT = 3
 
 
 class Canal:
@@ -332,6 +340,7 @@ def main():
     t0 = time.monotonic()
     dizer(f"[inicio] {inicio.isoformat(timespec='seconds')}  --  Ctrl+C para parar\n")
     infos, caidos, conferido = (mic, loop), [False, False], 0.0
+    som = collections.deque(maxlen=SILENCIO_MIN * 6)   # uma entrada a cada 10 s
     try:
         while True:
             time.sleep(0.1)
@@ -353,10 +362,16 @@ def main():
                         caidos[i] = False
             s = int(dec)
             if s % 10 == 0 and int(dec - 0.1) != s:  # a cada 10 s: tempo + pico de cada canal
-                niveis = "  ".join(f"{n}={c.pico * 100 // 32767}%" for n, c in zip(("eu", "outros"), canais))
+                pcts = [c.pico * 100 // 32767 for c in canais]
+                niveis = "  ".join(f"{n}={v}%" for n, v in zip(("eu", "outros"), pcts))
                 dizer(f"  {s // 3600:02d}:{s % 3600 // 60:02d}:{s % 60:02d}  {niveis}")
                 for c in canais:
                     c.pico = 0
+                # gravacao esquecida: 1 h sem som dos dois lados (tolera 1 min de barulho solto) para sozinha
+                som.append(max(pcts) >= SILENCIO_PCT)
+                if len(som) == som.maxlen and sum(som) <= SILENCIO_TOLERA:
+                    dizer(f"[aviso] {SILENCIO_MIN} min sem som dos dois lados: parando sozinho")
+                    break
     except KeyboardInterrupt:
         pass
     for c in canais:
